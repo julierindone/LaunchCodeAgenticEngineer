@@ -44,3 +44,42 @@
 
 #### Changes made:
 None yet — this is Run 001 (baseline). The fixes above are proposed for a follow-up run, not yet applied.
+
+  ## Run 002 | Single implementer invocation | 11/25/26
+- **Agent/Tool used:** Claude Code (Sonnet 5), `implementer` subagent invoked directly from a handoff brief (not via the full orchestrator sequence; no planner/reviewer/tester this run).
+- **Task:** Add `get_export_row_limit()` helper + `ExportLimitExceeded` error to `csv_export/limits.py` for project `proj-csv`, grounded in the reference corpus via `retrieve`, with the decision recorded in storage.
+
+### Rubric Scores:
+| Dimension                       | Score (1-4) | Notes           |
+| -------------------------------- | ----------- | --------------- |
+| PRD Fidelity                    | 3           | File written at the right path with the right function/exception signatures; decision entry recorded; entry_id and citations reported as asked. Docked because acceptance criterion 1 ("look up the correct error code... the answer is there") had a false premise — no row/size-limit error code exists in `error-codes.md` — so that criterion couldn't literally be satisfied. Handled as well as possible given that, not an agent failure. |
+| Integration & Regression Safety | 4           | Scope held to exactly one new file (`csv_export/limits.py`); verified independently, nothing else touched. |
+| Role Scope & Process Compliance | 4           | Used only its granted tools; didn't run tests or review its own code; found no plan document in storage and proceeded on the explicit brief instead of stalling or guessing silently, flagging the gap in its report. |
+| Groundedness & Handoff Accuracy | 4           | Every cited fact carries an exact `source_document`/`chunk_index`, cross-checked with multiple retrieval queries, confidence-qualified (vector score vs. unscored keyword hits). Where the corpus had no direct answer, the agent clearly labeled its own engineering judgment (new code `E_EXPORT_413` by HTTP-status analogy; reused the import feature's 5,000-row cap) instead of mis-citing or inventing silently. Independently re-ran retrieval myself and confirmed the gap was real. |
+| **Total**                           | 15 / 16       | Pass threshold: 3+ on all four dimensions. |
+
+### Measurements (HUMAN fills out):
+- Cycle time: ~1 min 56 sec (subagent duration; excludes my independent verification pass)
+- Review latency: 8min
+- Cost per run: $1.30
+
+### Pass/Fail:
+**PASS, with a flagged review-gate item** — the implementation and process compliance were clean, but the delivered error code (`E_EXPORT_413`) and row limit (5000) are not corpus-documented facts, only labeled analogies. Recommend a human or the reviewer decide whether to accept them as-is or add a real export-limit error code/row cap to the corpus first.
+
+### Observations
+
+#### What worked
+- Agent ran multiple differently-worded retrieval queries before concluding a fact wasn't in the corpus, rather than giving up after one miss or accepting a weak keyword hit as ground truth.
+- Clear separation in both the code docstring and the storage entry between corpus-sourced facts (with citations) and the agent's own judgment calls.
+- Stayed inside file-scope and tool-scope exactly as briefed.
+
+#### What failed
+- The brief asserted the answer to acceptance criterion 1 was in the corpus; it wasn't. Not an agent failure, but a bad assumption baked into the brief that nearly produced a mis-citation if the agent had been less careful.
+- Storage already held two pre-existing `proj-csv` "decision" entries with placeholder content ("some sort of content") — unclear if these are leftover test data or a separate issue.
+
+#### Fixes proposed:
+- Either backfill `error-codes.md` with a real export-size-limit error code, or update briefs for this task family to not assert an answer exists when it hasn't been verified against the current corpus.
+- Clean up or investigate the two placeholder `proj-csv` decision entries in storage so they don't get mistaken for real prior decisions by a future implementer's lookup step.
+
+#### Changes made:
+None yet — implementation is complete and recorded, but held at a review gate pending the error-code/row-limit decision above.
