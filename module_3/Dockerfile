@@ -7,12 +7,13 @@ WORKDIR /workspace
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
-    # HuggingFace / Sentence Transformers cache inside the workspace so it
-    # persists across container runs when /workspace is bind-mounted.
-    # These dirs are created below; if /workspace is bind-mounted the host
-    # directory will shadow them, but HF will re-create subdirs as needed.
+    # General HuggingFace cache inside the workspace so downloads persist when
+    # /workspace is bind-mounted. The host folder shadows anything baked here.
     HF_HOME=/workspace/.cache/huggingface \
-    SENTENCE_TRANSFORMERS_HOME=/workspace/.cache/sentence-transformers \
+    # The embedding model is baked in OUTSIDE /workspace (see model pre-download
+    # below) because the -v "$PWD":/workspace bind mount would hide anything
+    # baked under /workspace at runtime.
+    SENTENCE_TRANSFORMERS_HOME=/opt/models/sentence-transformers \
     HOST=0.0.0.0 \
     CLIENT_PORT=8502
 
@@ -50,6 +51,12 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # --- Python packages ---
+# Module 3.2 packages live in requirements.txt:
+#   fastmcp / mcp          — local MCP server development
+#   sqlite-vec / aiosqlite — persistent storage and vector search on SQLite
+#   chromadb / sentence-transformers — local vector retrieval and embeddings
+#   rank-bm25              — keyword fallback
+#   pytest / httpx         — testing MCP servers and HTTP clients
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
@@ -67,6 +74,18 @@ import httpx; \
 import rank_bm25; \
 import sqlite_vec; \
 print('All Module 3.2 imports OK')"
+
+# --- Optional: pre-download the embedding model (all-MiniLM-L6-v2, ~90 MB) ---
+# Why: the retrieval server loads this model at startup. On the internal Docker
+# network (or any offline run) it cannot download it, so baking it in makes the
+# lesson work without network access.
+# To skip: docker build --build-arg PRELOAD_MODEL=false ...
+# (the model will then download on first run, if the container has network access)
+ARG PRELOAD_MODEL=true
+RUN mkdir -p "$SENTENCE_TRANSFORMERS_HOME" && \
+    if [ "$PRELOAD_MODEL" = "true" ]; then \
+        python3 -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2'); print('Embedding model cached')"; \
+    fi
 
 # --- Node/npm agent tooling ---
 # Claude Code is the primary agent harness for this course.
@@ -125,10 +144,15 @@ RUN chmod +x /root/.claude/statusline.sh
 # --- Workspace directory structure for Module 3.2 ---
 # /workspace itself is typically bind-mounted, so these dirs may be shadowed
 # at runtime. Creating them here ensures they exist in the image-only case
-# and documents the expected layout for the lesson.
+# and documents the expected layout for the lesson. Lesson starter files should
+# live in the course repo, not only in the image.
+# (mcp/ is the layout the lesson text uses; mcp-servers/ is kept per the image spec.)
 RUN mkdir -p \
+    /workspace/mcp/storage \
+    /workspace/mcp/retrieval \
     /workspace/mcp-servers/storage \
     /workspace/mcp-servers/retrieval \
+    /workspace/.memory/reference \
     /workspace/.cache/huggingface \
     /workspace/.cache/sentence-transformers \
     /workspace/docs \
@@ -153,7 +177,7 @@ RUN echo 'export PS1="ai-course:\w# "' >> /root/.bashrc && \
     echo 'alias py="python3"' >> /root/.bashrc && \
     echo 'alias pip="pip3"' >> /root/.bashrc && \
     echo 'alias ports="lsof -i -P -n"' >> /root/.bashrc && \
-    echo 'alias mcp-servers="find /workspace/mcp-servers -maxdepth 3 -type f | sort"' >> /root/.bashrc
+    echo 'alias mcp-servers="find /workspace/mcp /workspace/mcp-servers -maxdepth 3 -type f 2>/dev/null | sort"' >> /root/.bashrc
 
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["/bin/bash"]
